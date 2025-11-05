@@ -1,0 +1,221 @@
+Heart-Disease-Dashboard/
+├── data/
+│   └── heart.csv        # your dataset (e.g., UCI Heart/Cleveland)
+├── models/
+│   └── (created by training)
+├── train_model.py
+├── app.py
+└── requirements.txt
+1.REQUREMENTS FOR TEXTS
+pandas
+numpy
+scikit-learn
+joblib
+matplotlib
+seaborn
+streamlit
+2.TRAIN MODEL
+# train_model.py
+"""
+Train a heart disease prediction model and save artifacts.
+Place your dataset at data/heart.csv (e.g., UCI Heart/Cleveland dataset).
+"""
+
+import os
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, confusion_matrix
+import joblib
+
+DATA_PATH = "data/heart.csv"
+MODEL_DIR = "models"
+os.makedirs(MODEL_DIR, exist_ok=True)
+
+def load_data(path=DATA_PATH):
+    df = pd.read_csv(path)
+    return df
+
+def preprocess(df):
+    # This preprocessing assumes the dataset uses "target" (0/1) as label.
+    # Adjust column names if your CSV differs.
+    df = df.copy()
+    # Drop rows with missing values (or handle more gracefully)
+    df = df.dropna()
+
+    # If 'target' column is named differently, change it here:
+    if 'target' not in df.columns:
+        # Try common alternatives
+        if 'diagnosis' in df.columns:
+            df = df.rename(columns={'diagnosis': 'target'})
+        else:
+            raise ValueError("No 'target' or 'diagnosis' column found. Adjust column name in preprocess().")
+
+    X = df.drop(columns=['target'])
+    y = df['target']
+
+    # If categorical columns exist (like 'cp', 'thal', etc.) - keep numeric or convert
+    # Convert categorical columns to dummy variables if necessary
+    # Here we detect non-numeric columns and one-hot encode them
+    non_numeric = X.select_dtypes(include=['object', 'category']).columns.tolist()
+    if non_numeric:
+        X = pd.get_dummies(X, columns=non_numeric, drop_first=True)
+
+    return X, y
+
+def train_save():
+    df = load_data()
+    X, y = preprocess(df)
+
+    # Train-test split
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+    # Scale features
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+    X_test_scaled = scaler.transform(X_test)
+
+    # Model: Random Forest classifier
+    model = RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1)
+    model.fit(X_train_scaled, y_train)
+
+    # Evaluate
+    y_pred = model.predict(X_test_scaled)
+    y_proba = model.predict_proba(X_test_scaled)[:, 1]
+
+    metrics = {
+        'accuracy': accuracy_score(y_test, y_pred),
+        'precision': precision_score(y_test, y_pred, zero_division=0),
+        'recall': recall_score(y_test, y_pred, zero_division=0),
+        'f1': f1_score(y_test, y_pred, zero_division=0),
+        'roc_auc': roc_auc_score(y_test, y_proba)
+    }
+
+    print("Model evaluation:")
+    for k, v in metrics.items():
+        print(f"{k}: {v:.4f}")
+
+    # Save model, scaler, and column list
+    joblib.dump(model, os.path.join(MODEL_DIR, "rf_heart_model.pkl"))
+    joblib.dump(scaler, os.path.join(MODEL_DIR, "scaler.pkl"))
+    joblib.dump(X.columns.tolist(), os.path.join(MODEL_DIR, "feature_columns.pkl"))
+
+    print(f"Saved model, scaler and feature list to '{MODEL_DIR}/'")
+
+if __name__ == "__main__":
+    train_save()
+3.app py(streamlit dashboard)
+# app.py
+"""
+Streamlit dashboard for Heart Disease Prediction
+Run: streamlit run app.py
+"""
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+import joblib
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.ensemble import RandomForestClassifier
+
+MODEL_DIR = "models"
+
+@st.cache_resource
+def load_artifacts():
+    model = joblib.load(f"{MODEL_DIR}/rf_heart_model.pkl")
+    scaler = joblib.load(f"{MODEL_DIR}/scaler.pkl")
+    feature_columns = joblib.load(f"{MODEL_DIR}/feature_columns.pkl")
+    return model, scaler, feature_columns
+
+def user_input_ui(feature_columns):
+    st.sidebar.header("Patient Input")
+    data = {}
+    # Provide defaults and UI for common heart-disease features.
+    # If your dataset has different columns, adjust this section.
+    # We try to infer columns from feature_columns and present numeric sliders.
+    for feat in feature_columns:
+        # Choose reasonable ranges for common features; fallback generic
+        if feat.lower() in ['age']:
+            data[feat] = st.sidebar.slider("Age", 18, 100, 55)
+        elif feat.lower() in ['sex']:
+            data[feat] = st.sidebar.selectbox("Sex", options=[0,1], index=1)  # 1 = male if dataset uses that
+        elif feat.lower() in ['trestbps', 'restbp', 'restingbloodpressure', 'resting_blood_pressure']:
+            data[feat] = st.sidebar.slider("Resting BP (mm Hg)", 80, 200, 130)
+        elif feat.lower() in ['chol', 'cholesterol']:
+            data[feat] = st.sidebar.slider("Cholesterol (mg/dl)", 100, 400, 240)
+        elif feat.lower() in ['thalach', 'thalachh', 'maxheart', 'maxheartrate']:
+            data[feat] = st.sidebar.slider("Max Heart Rate", 60, 220, 150)
+        elif feat.lower() in ['oldpeak']:
+            data[feat] = st.sidebar.slider("Oldpeak (ST depression)", 0.0, 10.0, 1.0, step=0.1)
+        elif feat.lower() in ['exang', 'exerciseinducedangina']:
+            data[feat] = st.sidebar.selectbox("Exercise Induced Angina (0 = no, 1 = yes)", options=[0,1])
+        elif feat.lower().startswith('cp'):  # chest pain types encoded
+            data[feat] = st.sidebar.slider(feat, 0, 3, 1)
+        elif feat.lower().startswith('slope'):
+            data[feat] = st.sidebar.slider("Slope of ST segment", 0, 2, 1)
+        elif feat.lower().startswith('ca'):  # number of major vessels
+            data[feat] = st.sidebar.slider("Number of major vessels (0-4)", 0, 4, 0)
+        elif feat.lower().startswith('thal'):
+            # thal may be categorical (3 = normal, 6 = fixed defect, 7 = reversible)
+            data[feat] = st.sidebar.selectbox("Thal", options=[3,6,7], index=0)
+        else:
+            # generic numeric input
+            data[feat] = st.sidebar.number_input(feat, value=0.0)
+    df = pd.DataFrame([data])
+    return df
+
+def main():
+    st.title("🫀 Heart Disease Prediction Dashboard")
+    st.write("Enter patient information in the sidebar and click Predict.")
+
+    model, scaler, feature_columns = load_artifacts()
+
+    # Input form
+    input_df = user_input_ui(feature_columns)
+
+    st.subheader("Input parameters")
+    st.dataframe(input_df.T, height=300)
+
+    # Ensure all expected features exist (columns used during training)
+    # If one-hot encoded features were created, user inputs must match them.
+    # For simplicity, we will align input_df columns to feature_columns, adding zeros for missing columns.
+    X = input_df.copy()
+    for col in feature_columns:
+        if col not in X.columns:
+            X[col] = 0.0
+    X = X[feature_columns]
+
+    # Scale
+    X_scaled = scaler.transform(X)
+
+    # Prediction
+    pred_proba = model.predict_proba(X_scaled)[0][1]  # probability of class 1
+    pred_class = model.predict(X_scaled)[0]
+
+    st.subheader("Prediction")
+    st.write(f"**Probability of Heart Disease:** {pred_proba:.3f}")
+    st.write(f"**Predicted class:** {'Positive (has disease)' if pred_class==1 else 'Negative (no disease)'}")
+
+    # Show feature importance
+    st.subheader("Model Feature Importance")
+    try:
+        feat_imp = model.feature_importances_
+        # get top 10 features
+        imp_series = pd.Series(feat_imp, index=feature_columns).sort_values(ascending=False).head(10)
+        fig, ax = plt.subplots(figsize=(8,5))
+        sns.barplot(x=imp_series.values, y=imp_series.index, ax=ax)
+        ax.set_xlabel("Importance")
+        ax.set_ylabel("Feature")
+        st.pyplot(fig)
+    except Exception as e:
+        st.write("Could not display feature importance:", e)
+
+    st.write("---")
+    st.write("Model used: Random Forest classifier (trained locally).")
+    st.write("This dashboard is for educational/demo use — not a medical diagnostic tool.")
+
+if __name__ == "__main__":
+    main()
