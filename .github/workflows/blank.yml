@@ -1,0 +1,91 @@
+# train_model.py
+"""
+Train a heart disease prediction model and save artifacts.
+Place your dataset at data/heart.csv (e.g., UCI Heart/Cleveland dataset).
+"""
+
+import os
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, confusion_matrix
+import joblib
+
+DATA_PATH = "data/heart.csv"
+MODEL_DIR = "models"
+os.makedirs(MODEL_DIR, exist_ok=True)
+
+def load_data(path=DATA_PATH):
+    df = pd.read_csv(path)
+    return df
+
+def preprocess(df):
+    # This preprocessing assumes the dataset uses "target" (0/1) as label.
+    # Adjust column names if your CSV differs.
+    df = df.copy()
+    # Drop rows with missing values (or handle more gracefully)
+    df = df.dropna()
+
+    # If 'target' column is named differently, change it here:
+    if 'target' not in df.columns:
+        # Try common alternatives
+        if 'diagnosis' in df.columns:
+            df = df.rename(columns={'diagnosis': 'target'})
+        else:
+            raise ValueError("No 'target' or 'diagnosis' column found. Adjust column name in preprocess().")
+
+    X = df.drop(columns=['target'])
+    y = df['target']
+
+    # If categorical columns exist (like 'cp', 'thal', etc.) - keep numeric or convert
+    # Convert categorical columns to dummy variables if necessary
+    # Here we detect non-numeric columns and one-hot encode them
+    non_numeric = X.select_dtypes(include=['object', 'category']).columns.tolist()
+    if non_numeric:
+        X = pd.get_dummies(X, columns=non_numeric, drop_first=True)
+
+    return X, y
+
+def train_save():
+    df = load_data()
+    X, y = preprocess(df)
+
+    # Train-test split
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+    # Scale features
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+    X_test_scaled = scaler.transform(X_test)
+
+    # Model: Random Forest classifier
+    model = RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1)
+    model.fit(X_train_scaled, y_train)
+
+    # Evaluate
+    y_pred = model.predict(X_test_scaled)
+    y_proba = model.predict_proba(X_test_scaled)[:, 1]
+
+    metrics = {
+        'accuracy': accuracy_score(y_test, y_pred),
+        'precision': precision_score(y_test, y_pred, zero_division=0),
+        'recall': recall_score(y_test, y_pred, zero_division=0),
+        'f1': f1_score(y_test, y_pred, zero_division=0),
+        'roc_auc': roc_auc_score(y_test, y_proba)
+    }
+
+    print("Model evaluation:")
+    for k, v in metrics.items():
+        print(f"{k}: {v:.4f}")
+
+    # Save model, scaler, and column list
+    joblib.dump(model, os.path.join(MODEL_DIR, "rf_heart_model.pkl"))
+    joblib.dump(scaler, os.path.join(MODEL_DIR, "scaler.pkl"))
+    joblib.dump(X.columns.tolist(), os.path.join(MODEL_DIR, "feature_columns.pkl"))
+
+    print(f"Saved model, scaler and feature list to '{MODEL_DIR}/'")
+
+if __name__ == "__main__":
+    train_save()
